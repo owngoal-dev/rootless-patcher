@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Nightwind
 
-#include <roothide.h>
 #import <Foundation/Foundation.h>
+#import "Headers/RPPathHelper.h"
 #import "Headers/RPCodesignHandler.h"
 #import "Headers/RPSpawnHandler.h"
 
@@ -11,7 +11,7 @@
 	return [RPSpawnHandler spawnWithArguments:@[
 		@"ldid",
 		@"-r",
-		rootfs(file)
+		RP_SPAWN_PATH(file)
 	]];
 }
 
@@ -19,15 +19,15 @@
 	return [RPSpawnHandler spawnWithArguments:@[
 		@"ldid",
 		@"-S",
-		rootfs(file)
+		RP_SPAWN_PATH(file)
 	]];
 }
 
 + (int)addCodesignToFile:(NSString *)file entitlementsPath:(NSString *)entitlementsPath {
 	return [RPSpawnHandler spawnWithArguments:@[
 		@"ldid",
-		[@"-S" stringByAppendingString:entitlementsPath],
-		rootfs(file)
+		[@"-S" stringByAppendingString:RP_SPAWN_PATH(entitlementsPath)],
+		RP_SPAWN_PATH(file)
 	]];
 }
 

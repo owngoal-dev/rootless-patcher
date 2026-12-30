@@ -1,8 +1,8 @@
 // Copyright (c) 2024 Nightwind
 
 #import <Foundation/Foundation.h>
-#import <roothide.h>
 #import <mach-o/loader.h>
+#import "Headers/RPPathHelper.h"
 #import "Headers/RPRepackHandler.h"
 #import "Headers/RPLoadCommandsHandler.h"
 #import "Headers/RPDirectoryScanner.h"
@@ -30,13 +30,83 @@ int main(int argc, char *argv[]) {
 		}
 		
 #ifdef THEOS_PACKAGE_SCHEME_ROOTHIDE
-		NSMutableSet<NSString *> *newPaths = [[NSMutableSet alloc] init];
-		NSArray<NSString *> *paths = [@(getenv("PATH")) componentsSeparatedByString:@":"];
-		for (NSString *path in paths) {
-			[newPaths addObject:path];
-			[newPaths addObject:jbroot(path)];
+		NSMutableOrderedSet<NSString *> *newPaths = [[NSMutableOrderedSet alloc] init];
+		const char *rawPathEnv = getenv("PATH");
+		NSArray<NSString *> *existingPaths = (rawPathEnv && rawPathEnv[0] != '\0')
+			? [@(rawPathEnv) componentsSeparatedByString:@":"]
+			: @[];
+		NSArray<NSString *> *fallbackPaths = @[
+			@"/usr/local/sbin",
+			@"/usr/local/bin",
+			@"/usr/sbin",
+			@"/usr/bin",
+			@"/sbin",
+			@"/bin",
+		];
+		NSString *jbrootRoot = jbroot(@"/");
+		if ([jbrootRoot length] > 1 && [jbrootRoot hasSuffix:@"/"]) {
+			jbrootRoot = [jbrootRoot substringToIndex:[jbrootRoot length] - 1];
 		}
-		NSString *newPathEnv = [newPaths.allObjects componentsJoinedByString:@":"];
+		void (^addPathWithJBRoot)(NSString *) = ^(NSString *path) {
+			if (![path length]) {
+				return;
+			}
+			BOOL alreadyInJBRoot = ([jbrootRoot length] > 1) &&
+				([path isEqualToString:jbrootRoot] || [path hasPrefix:[jbrootRoot stringByAppendingString:@"/"]]);
+			if (alreadyInJBRoot) {
+				NSString *virtualPath = rootfs(path);
+				if ([virtualPath length]) {
+					[newPaths addObject:virtualPath];
+				}
+				[newPaths addObject:path];
+			} else {
+				[newPaths addObject:path];
+				if ([path hasPrefix:@"/"] && ![path hasPrefix:@"/rootfs/"]) {
+					NSString *mappedPath = jbroot(path);
+					if ([mappedPath length]) {
+						[newPaths addObject:mappedPath];
+					}
+				}
+			}
+		};
+		for (NSString *path in existingPaths) {
+			addPathWithJBRoot(path);
+		}
+		for (NSString *path in fallbackPaths) {
+			addPathWithJBRoot(path);
+		}
+		NSString *newPathEnv = [[newPaths array] componentsJoinedByString:@":"];
+		setenv("PATH", newPathEnv.UTF8String, 1);
+#elif defined(THEOS_PACKAGE_SCHEME_ROOTLESS)
+		NSMutableOrderedSet<NSString *> *newPaths = [[NSMutableOrderedSet alloc] init];
+		const char *rawPathEnv = getenv("PATH");
+		if (rawPathEnv && rawPathEnv[0] != '\0') {
+			for (NSString *path in [@(rawPathEnv) componentsSeparatedByString:@":"]) {
+				if ([path length]) {
+					[newPaths addObject:path];
+				}
+			}
+		}
+		NSArray<NSString *> *fallbackPaths = @[
+			RP_ROOT_PATH_NS(@"/usr/local/sbin"),
+			RP_ROOT_PATH_NS(@"/usr/local/bin"),
+			RP_ROOT_PATH_NS(@"/usr/sbin"),
+			RP_ROOT_PATH_NS(@"/usr/bin"),
+			RP_ROOT_PATH_NS(@"/sbin"),
+			RP_ROOT_PATH_NS(@"/bin"),
+			@"/usr/local/sbin",
+			@"/usr/local/bin",
+			@"/usr/sbin",
+			@"/usr/bin",
+			@"/sbin",
+			@"/bin",
+		];
+		for (NSString *path in fallbackPaths) {
+			if ([path length]) {
+				[newPaths addObject:path];
+			}
+		}
+		NSString *newPathEnv = [[newPaths array] componentsJoinedByString:@":"];
 		setenv("PATH", newPathEnv.UTF8String, 1);
 #endif
 
@@ -57,13 +127,10 @@ int main(int argc, char *argv[]) {
 		}
 
 		isDirectory = NO;
-#ifdef THEOS_PACKAGE_SCHEME_ROOTHIDE
-		NSString *const debPath = [NSString stringWithUTF8String:jbroot(argv[1])];
-#else
-		NSString *const debPath = [NSString stringWithUTF8String:argv[1]];
-#endif
+		const char *resolvedDebArg = RP_ROOT_PATH_C(argv[1]);
+		NSString *const debPath = resolvedDebArg ? [NSString stringWithUTF8String:resolvedDebArg] : nil;
 		if (!debPath || ![fileManager fileExistsAtPath:debPath isDirectory:&isDirectory] || isDirectory) {
-			fprintf(stderr, "[-] Cannot find file at path: %s\n", debPath.fileSystemRepresentation);
+			fprintf(stderr, "[-] Cannot find file at path: %s\n", debPath ? debPath.fileSystemRepresentation : argv[1]);
 			return EXIT_FAILURE;
 		}
 
@@ -82,8 +149,12 @@ int main(int argc, char *argv[]) {
 
 		NSDictionary *const allThinnedMachOs = [RPMachOThinner thinnedMachOsFromPaths:machOFiles];
 
-		NSString *const conversionRulesetPath = jbroot(@"/Library/Application Support/rootless-patcher/ConversionRuleset.json");
+		NSString *const conversionRulesetPath = RP_ROOT_PATH_NS(@"/Library/Application Support/rootless-patcher/ConversionRuleset.json");
 		NSData *const conversionRulesetData = [NSData dataWithContentsOfFile:conversionRulesetPath];
+		if (!conversionRulesetData) {
+			fprintf(stderr, "[-] Could not find ConversionRuleset.json at path: %s\n", conversionRulesetPath.fileSystemRepresentation);
+			return EXIT_FAILURE;
+		}
 
 		error = nil;
 		NSDictionary *const conversionRuleset = [NSJSONSerialization JSONObjectWithData:conversionRulesetData options:kNilOptions error:&error];
@@ -103,7 +174,7 @@ int main(int argc, char *argv[]) {
 			const int entitlementsSuccess = [RPSpawnHandler spawnWithArguments:@[
 				@"ldid",
 				@"-e",
-				rootfs(fatMachO)
+				RP_SPAWN_PATH(fatMachO)
 			] stdoutPath:entitlementsPath stderrPath:nil];
 
 			if (entitlementsSuccess != 0) {
@@ -344,8 +415,8 @@ int main(int argc, char *argv[]) {
 		const int buildStatus = [RPSpawnHandler spawnWithArguments:@[
 			@"dpkg-deb",
 			@"-b",
-			rootfs(patchWorkingDirectory),
-			rootfs(newPath)
+			RP_SPAWN_PATH(patchWorkingDirectory),
+			RP_SPAWN_PATH(newPath)
 		]];
 
 		error = nil;

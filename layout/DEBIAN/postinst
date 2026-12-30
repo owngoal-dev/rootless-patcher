@@ -1,5 +1,9 @@
 #!/bin/sh
+BIN_PATH="/usr/local/bin/rootless-patcher"
+if [ ! -x "$BIN_PATH" ] && [ -x "/var/jb/usr/local/bin/rootless-patcher" ]; then
+	BIN_PATH="/var/jb/usr/local/bin/rootless-patcher"
+fi
 if [ -d /var/mobile/Library/Filza/scripts ]; then
 	echo "Adding rootless-patcher.script to Filza's scripts directory."
-	echo "/usr/local/bin/rootless-patcher \"\$1\"" > /var/mobile/Library/Filza/scripts/rootless-patcher.script
+	printf '%s "$1"\n' "$BIN_PATH" > /var/mobile/Library/Filza/scripts/rootless-patcher.script
 fi

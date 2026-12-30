@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Nightwind
 
-#include <roothide.h>
 #import <Foundation/Foundation.h>
+#import "Headers/RPPathHelper.h"
 #import "Headers/RPMachOMerger.h"
 #import "Headers/RPSpawnHandler.h"
 
@@ -10,11 +10,11 @@
 + (int)mergeMachOsAtPaths:(NSArray<NSString *> *)paths outputPath:(NSString *)outputPath {
 	NSMutableArray *const args = [NSMutableArray array];
 	[args addObject:@"lipo"];
-	for(NSString *path in paths) {
-		[args addObject:rootfs(path)];
+	for (NSString *path in paths) {
+		[args addObject:RP_SPAWN_PATH(path)];
 	}
 	[args addObject:@"-output"];
-	[args addObject:rootfs(outputPath)];
+	[args addObject:RP_SPAWN_PATH(outputPath)];
 	[args addObject:@"-create"];
 
 	return [RPSpawnHandler spawnWithArguments:args];

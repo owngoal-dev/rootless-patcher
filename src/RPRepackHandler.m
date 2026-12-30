@@ -1,7 +1,7 @@
 // Copyright (c) 2024 Nightwind
 
-#include <roothide.h>
 #import <Foundation/Foundation.h>
+#import "Headers/RPPathHelper.h"
 #import "Headers/RPRepackHandler.h"
 #import "Headers/RPSpawnHandler.h"
 
@@ -15,8 +15,8 @@
 	const int unpackStatus = [RPSpawnHandler spawnWithArguments:@[
 		@"dpkg-deb",
 		@"-R",
-		rootfs(file),
-		rootfs(oldWorkingDirectory)
+		RP_SPAWN_PATH(file),
+		RP_SPAWN_PATH(oldWorkingDirectory)
 	]];
 
 	if (unpackStatus != 0) {
